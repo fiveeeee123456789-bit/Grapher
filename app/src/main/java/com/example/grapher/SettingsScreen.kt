@@ -85,7 +85,7 @@ fun SettingsScreen(st: AppSettings, onBack: () -> Unit) {
 
             SettingGroup(st, "形状与按键") {
                 SliderRow("圆角大小", "%.1f×".format(st.corner), st.corner, 0.5f..1.6f) { st.corner = it; st.save() }
-                SliderRow("按键高度", "%.0f dp".format(st.keyHeight), st.keyHeight, 44f..68f) { st.keyHeight = it; st.save() }
+                SliderRow("按键高度", "%.0f dp".format(st.keyHeight), st.keyHeight, 40f..64f) { st.keyHeight = it; st.save() }
                 SwitchRow("触感反馈", "按键时轻微震动", st.haptics) { st.haptics = it; st.save() }
             }
 
@@ -104,6 +104,7 @@ fun SettingsScreen(st: AppSettings, onBack: () -> Unit) {
                 SliderRow("曲线粗细", "%.1f dp".format(st.lineWidth), st.lineWidth, 1.5f..8f) { st.lineWidth = it; st.save() }
                 SwitchRow("显示网格", null, st.showGrid) { st.showGrid = it; st.save() }
                 SwitchRow("显示坐标刻度", null, st.showLabels) { st.showLabels = it; st.save() }
+                SwitchRow("显示特殊点", "坐标轴交点、函数交点、分段分界点，点击可查看坐标", st.showPoints) { st.showPoints = it; st.save() }
                 SettingLabel("曲线精度")
                 ChoiceRow(st, listOf("精细", "标准", "流畅"), st.quality) { st.quality = it; st.save() }
             }
