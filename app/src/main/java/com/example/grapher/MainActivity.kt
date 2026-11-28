@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class)
 
 package com.example.grapher
 
@@ -67,12 +67,7 @@ fun GrapherTheme(content: @Composable () -> Unit) {
         dark -> darkColorScheme()
         else -> lightColorScheme()
     }
-    MaterialExpressiveTheme(
-        colorScheme = scheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = BigShapes,
-        content = content,
-    )
+        MaterialTheme(colorScheme = scheme, shapes = BigShapes, content = content)
 }
 
 // ───────── 状态 ─────────
