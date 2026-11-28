@@ -65,7 +65,8 @@ private val FUNS: Map<String, (Double) -> Double> = mapOf(
     "ln" to { v -> ln(v) }, "log" to { v -> log10(v) }, "exp" to { v -> exp(v) },
     "floor" to { v -> floor(v) }, "ceil" to { v -> ceil(v) }, "sign" to { v -> sign(v) }
 )
-private val KNOWN = FUNS.keys + setOf("x", "pi", "e", "if", "piecewise")
+val FUN_NAMES: Set<String> = FUNS.keys + setOf("if", "piecewise")
+val KNOWN_NAMES: Set<String> = FUN_NAMES + setOf("x", "pi", "e")
 
 private class Err(msg: String) : Exception(msg)
 
@@ -196,7 +197,7 @@ private class P(val s: String) {
                 while (peek().isLetter()) i++
                 val word = s.substring(st, i)
                 var len = word.length
-                while (len > 0 && word.substring(0, len) !in KNOWN) len--
+                while (len > 0 && word.substring(0, len) !in KNOWN_NAMES) len--
                 if (len == 0) throw Err("未知符号 $word")
                 i = st + len
                 val name = word.substring(0, len)
@@ -273,4 +274,17 @@ fun parseExpr(src: String): Parsed {
     } catch (e: Err) {
         Parsed(null, e.message)
     }
+}
+
+/** 当前 x 落在分段函数的第几段（段与段之间断开曲线，避免竖直连线） */
+fun Node.pieceId(x: Double): Int = when (this) {
+    is Piecewise -> {
+        var r = cases.size
+        for (i in cases.indices) {
+            if (cases[i].first.eval(x) != 0.0) { r = i; break }
+        }
+        r
+    }
+    is IfNode -> if (cond.eval(x) != 0.0) 0 else 1
+    else -> 0
 }
