@@ -1,4 +1,7 @@
-@file:OptIn(ExperimentalFoundationApi::class)
+@file:OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3Api::class
+)
 
 package com.example.grapher
 
@@ -9,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -93,12 +98,12 @@ class FnState(init: String, val color: Color) {
 class ViewState {
     var cx by mutableDoubleStateOf(0.0)
     var cy by mutableDoubleStateOf(0.0)
-    var scale by mutableFloatStateOf(48f) // dp / 单位
+    var scale by mutableFloatStateOf(48f)
     fun reset() { cx = 0.0; cy = 0.0; scale = 48f }
 }
 
 class AppSettings {
-    var lineWidth by mutableFloatStateOf(3f)          // dp
+    var lineWidth by mutableFloatStateOf(3f)
     var showGrid by mutableStateOf(true)
     var showAxesLabels by mutableStateOf(true)
     var forceDark by mutableStateOf(false)
@@ -131,11 +136,11 @@ fun GrapherApp() {
         mutableStateListOf(
             FnState("sin(x)", Palette[0]),
             FnState("x^2/4-2", Palette[1]),
-            FnState("if(x>0,x,-x)", Palette[2])  // 示例分段
+            FnState("if(x>0,x,-x)", Palette[2])
         )
     }
     var sel by remember { mutableIntStateOf(0) }
-    var page by remember { mutableIntStateOf(0) } // 0=数字 1=函数
+    var page by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     val view = remember { ViewState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -201,7 +206,6 @@ fun GrapherApp() {
                     .padding(padding)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             ) {
-                // 图表面板
                 Surface(
                     Modifier
                         .weight(1f)
@@ -229,7 +233,6 @@ fun GrapherApp() {
                     }
                 }
 
-                // 输入 + 键盘
                 Surface(
                     Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
@@ -299,7 +302,6 @@ fun FunctionSidebar(
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 可见开关
                         Box(
                             Modifier
                                 .size(32.dp)
@@ -377,7 +379,6 @@ fun ExpressionBar(
     val fr = remember { FocusRequester() }
     LaunchedEffect(sel) { runCatching { fr.requestFocus() } }
 
-    // 自定义光标闪烁
     var cursorVisible by remember { mutableStateOf(true) }
     LaunchedEffect(settings.cursorBlink, cur.field.selection) {
         if (!settings.cursorBlink) {
@@ -413,7 +414,6 @@ fun ExpressionBar(
                         fontSize = (20 * settings.fontScale).sp
                     )
                     Spacer(Modifier.width(6.dp))
-                    // 使用 BasicTextField 但配合自定义光标提示
                     Box(Modifier.weight(1f)) {
                         BasicTextField(
                             value = cur.field,
@@ -423,7 +423,7 @@ fun ExpressionBar(
                             textStyle = TextStyle(
                                 color = cs.onSurface,
                                 fontSize = (21 * settings.fontScale).sp,
-                                fontFamily = FontFamily.Monospace, // 等宽更像公式编辑器
+                                fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium
                             ),
                             cursorBrush = SolidColor(
@@ -435,7 +435,6 @@ fun ExpressionBar(
                         )
                     }
                 }
-                // 错误提示
                 val err = cur.parsed.error
                 Text(
                     err ?: " ",
@@ -486,7 +485,6 @@ fun Keyboard(page: Int, cur: FnState) {
         listOf(f("atan"), f("sinh"), f("cosh"), f("tanh"), f("ln")),
         listOf(f("log"), f("sqrt"), f("abs"), f("exp"), f("floor")),
         listOf(f("ceil"), f("if"), f("piecewise"), c("π", "π"), del),
-        // 比较与逻辑辅助
         listOf(o(">", ">"), o("<", "<"), o("≥", ">="), o("≤", "<="), o("≠", "!=")),
     )
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -511,7 +509,6 @@ fun Keyboard(page: Int, cur: FnState) {
     }
 }
 
-/** 按下时圆角收缩的弹性按键（Expressive 形变手感） */
 @Composable
 fun KeyButton(
     label: String, modifier: Modifier, container: Color, content: Color,
@@ -553,7 +550,6 @@ fun SettingsDialog(settings: AppSettings, onDismiss: () -> Unit) {
         title = { Text("个性化设置", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                // 线宽
                 Text("曲线粗细: ${settings.lineWidth.toInt()} dp", style = MaterialTheme.typography.bodyMedium)
                 Slider(
                     value = settings.lineWidth,
@@ -562,7 +558,6 @@ fun SettingsDialog(settings: AppSettings, onDismiss: () -> Unit) {
                     steps = 12
                 )
 
-                // 字体缩放
                 Text("表达式字体: ${(settings.fontScale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
                 Slider(
                     value = settings.fontScale,
@@ -571,7 +566,6 @@ fun SettingsDialog(settings: AppSettings, onDismiss: () -> Unit) {
                     steps = 5
                 )
 
-                // 开关项
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("显示网格")
                     Switch(checked = settings.showGrid, onCheckedChange = { settings.showGrid = it })
@@ -688,7 +682,6 @@ fun GraphView(
             }
         }
 
-        // 坐标轴
         drawLine(axis, Offset(0f, axisX), Offset(w, axisX), 2.dp.toPx())
         drawLine(axis, Offset(axisY, 0f), Offset(axisY, h), 2.dp.toPx())
 
