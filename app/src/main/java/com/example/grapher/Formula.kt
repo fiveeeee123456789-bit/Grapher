@@ -41,11 +41,23 @@ fun findSlot(seq: DSeq, c: Int): Slot {
             for (sub in subs) {
                 if (c >= sub.lo && c <= sub.hi) return findSlot(sub, c)
             }
-            if (subs.isNotEmpty() && c <= subs[0].lo) return Slot(seq, i)
+            if (subs.isNotEmpty()) {
+                if (c <= subs[0].lo) return Slot(seq, i)
+                for (k in 0 until subs.size - 1) {
+                    if (c > subs[k].hi && c < subs[k + 1].lo) return findSlot(subs[k + 1], subs[k + 1].lo)
+                }
+            }
             if (subs.isEmpty() && c == d.lo) return Slot(seq, i)
         }
     }
     return Slot(seq, items.size)
+}
+
+/** 槽位对应的规范字符串下标（光标应落在的位置） */
+fun slotIndex(s: Slot): Int {
+    val items = s.seq.items
+    if (items.isEmpty()) return s.seq.lo
+    return if (s.pos < items.size) items[s.pos].lo else s.seq.hi
 }
 
 private const val OPS = "+-−*×<>≤≥=&|!,;"
