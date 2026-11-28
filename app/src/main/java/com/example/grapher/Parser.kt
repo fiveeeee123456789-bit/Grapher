@@ -58,12 +58,13 @@ fun Node.eval(x: Double): Double {
 class Parsed(val node: Node?, val error: String?)
 
 private val FUNS: Map<String, (Double) -> Double> = mapOf(
-    "sin" to { v -> sin(v) }, "cos" to { v -> cos(v) }, "tan" to { v -> tan(v) },
-    "asin" to { v -> asin(v) }, "acos" to { v -> acos(v) }, "atan" to { v -> atan(v) },
-    "sinh" to { v -> sinh(v) }, "cosh" to { v -> cosh(v) }, "tanh" to { v -> tanh(v) },
-    "sqrt" to { v -> sqrt(v) }, "cbrt" to { v -> cbrt(v) }, "abs" to { v -> abs(v) },
-    "ln" to { v -> ln(v) }, "log" to { v -> log10(v) }, "exp" to { v -> exp(v) },
-    "floor" to { v -> floor(v) }, "ceil" to { v -> ceil(v) }, "sign" to { v -> sign(v) }
+    "sin" to { v: Double -> sin(v) }, "cos" to { v: Double -> cos(v) }, "tan" to { v: Double -> tan(v) },
+    "csc" to { v: Double -> 1.0 / sin(v) }, "sec" to { v: Double -> 1.0 / cos(v) }, "cot" to { v: Double -> 1.0 / tan(v) },
+    "asin" to { v: Double -> asin(v) }, "acos" to { v: Double -> acos(v) }, "atan" to { v: Double -> atan(v) },
+    "sinh" to { v: Double -> sinh(v) }, "cosh" to { v: Double -> cosh(v) }, "tanh" to { v: Double -> tanh(v) },
+    "sqrt" to { v: Double -> sqrt(v) }, "cbrt" to { v: Double -> cbrt(v) }, "abs" to { v: Double -> abs(v) },
+    "ln" to { v: Double -> ln(v) }, "log" to { v: Double -> log10(v) }, "exp" to { v: Double -> exp(v) },
+    "floor" to { v: Double -> floor(v) }, "ceil" to { v: Double -> ceil(v) }, "sign" to { v: Double -> sign(v) }
 )
 val FUN_NAMES: Set<String> = FUNS.keys + setOf("if", "piecewise")
 val KNOWN_NAMES: Set<String> = FUN_NAMES + setOf("x", "pi", "e")
