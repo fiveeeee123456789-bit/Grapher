@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +89,7 @@ fun RenderSeq(seq: DSeq, fs: Float, c: RCtx, root: Boolean) {
         } else {
             Modifier
                 .size((fs * 0.55f).dp, (fs * 1.05f).dp)
+                .background(c.accent.copy(alpha = 0.10f), RoundedCornerShape(3.dp))
                 .border(1.dp, c.dim, RoundedCornerShape(3.dp))
         }
         Box(mod.tap(c, seq.lo, seq.lo), contentAlignment = Alignment.CenterStart) {
@@ -132,6 +135,7 @@ private fun Atom(d: DChar, fs: Float, c: RCtx) {
         text = d.text,
         color = if (d.kind == 1) c.accent else c.fg,
         fontSize = fs.sp,
+        fontFamily = FontFamily.Serif,
         fontStyle = if (d.kind == 2) FontStyle.Italic else FontStyle.Normal,
         modifier = Modifier.tap(c, d.lo, d.hi).padding(horizontal = pad),
     )
@@ -145,7 +149,7 @@ private fun Fraction(d: DFrac, fs: Float, c: RCtx) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) { RenderSeq(d.num, f2, c, false) }
-        Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.fg))
+        Box(Modifier.fillMaxWidth().height(maxOf(1f, fs / 16f).dp).background(c.fg))
         Box(Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) { RenderSeq(d.den, f2, c, false) }
     }
 }
@@ -194,7 +198,7 @@ private fun ParenBar(left: Boolean, fs: Float, c: RCtx, dim: Boolean, lo: Int, h
 @Composable
 private fun CallView(d: DCall, fs: Float, c: RCtx) {
     val a = d.args
-    if (d.name == "sqrt" && a.size == 1) {
+    if ((d.name == "sqrt" || d.name == "cbrt") && a.size == 1) {
         val col = c.fg
         Box(
             Modifier
@@ -212,8 +216,16 @@ private fun CallView(d: DCall, fs: Float, c: RCtx) {
                     p.lineTo(w, sw / 2f)
                     drawPath(p, col, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
-                .padding(start = (fs * 0.72f).dp, top = 4.dp, end = 3.dp, bottom = 1.dp)
-        ) { RenderSeq(a[0], fs, c, false) }
+                .padding(start = (fs * (if (d.name == "cbrt") 0.95f else 0.72f)).dp, top = 4.dp, end = 3.dp, bottom = 1.dp)
+        ) {
+            RenderSeq(a[0], fs, c, false)
+            if (d.name == "cbrt") {
+                Text(
+                    "3", color = c.fg, fontSize = (fs * 0.5f).sp,
+                    modifier = Modifier.align(Alignment.TopStart).offset(x = (-(fs * 0.72f)).dp, y = (-1).dp),
+                )
+            }
+        }
         return
     }
     if (d.name == "abs" && a.size == 1) {
@@ -240,7 +252,7 @@ private fun CallView(d: DCall, fs: Float, c: RCtx) {
         return
     }
     Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        Text(d.name, color = c.fg, fontSize = fs.sp, modifier = Modifier.tap(c, d.lo, d.lo))
+        Text(d.name, color = c.fg, fontSize = fs.sp, fontFamily = FontFamily.Serif, modifier = Modifier.tap(c, d.lo, d.lo))
         ParenBar(true, fs, c, false, d.lo, d.lo)
         a.forEachIndexed { i, s ->
             if (i > 0) Text(",", color = c.fg, fontSize = fs.sp, modifier = Modifier.padding(end = 4.dp))
