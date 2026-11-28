@@ -23,13 +23,14 @@ class AppSettings(ctx: Context) {
     var dynamicColor by mutableStateOf(sp.getBoolean("dynamic", true))
     var seed by mutableIntStateOf(sp.getInt("seed", 0))
     var corner by mutableFloatStateOf(sp.getFloat("corner", 1f))          // 圆角倍率
-    var keyHeight by mutableFloatStateOf(sp.getFloat("keyH", 52f))
+    var keyHeight by mutableFloatStateOf(sp.getFloat("keyH", 48f))
     var haptics by mutableStateOf(sp.getBoolean("haptics", true))
     var formulaSize by mutableFloatStateOf(sp.getFloat("fsize", 24f))
     var cursorBlink by mutableStateOf(sp.getBoolean("blink", true))
     var lineWidth by mutableFloatStateOf(sp.getFloat("lw", 3f))
     var showGrid by mutableStateOf(sp.getBoolean("grid", true))
     var showLabels by mutableStateOf(sp.getBoolean("labels", true))
+    var showPoints by mutableStateOf(sp.getBoolean("points", true))
     var quality by mutableIntStateOf(sp.getInt("quality", 1))            // 0 精细 1 标准 2 流畅
 
     /** 按圆角倍率缩放 */
@@ -48,14 +49,15 @@ class AppSettings(ctx: Context) {
             .putFloat("lw", lineWidth)
             .putBoolean("grid", showGrid)
             .putBoolean("labels", showLabels)
+            .putBoolean("points", showPoints)
             .putInt("quality", quality)
             .apply()
     }
 
     fun reset() {
-        themeMode = 0; dynamicColor = true; seed = 0; corner = 1f; keyHeight = 52f
+        themeMode = 0; dynamicColor = true; seed = 0; corner = 1f; keyHeight = 48f
         haptics = true; formulaSize = 24f; cursorBlink = true; lineWidth = 3f
-        showGrid = true; showLabels = true; quality = 1
+        showGrid = true; showLabels = true; showPoints = true; quality = 1
         save()
     }
 }
