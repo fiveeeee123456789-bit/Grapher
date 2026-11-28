@@ -1,19 +1,20 @@
-@file:OptIn(
-    ExperimentalFoundationApi::class,
-    ExperimentalMaterial3Api::class
-)
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 
 package com.example.grapher
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,54 +32,74 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { GrapherTheme { GrapherApp() } }
+        val st = AppSettings(applicationContext)
+        setContent {
+            CompositionLocalProvider(LocalAppSettings provides st) {
+                GrapherTheme(st) { GrapherApp(st) }
+            }
+        }
     }
 }
 
-// ───────── 主题：Material 3 Expressive + 大圆角 ─────────
-private val BigShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(18.dp),
-    medium = RoundedCornerShape(26.dp),
-    large = RoundedCornerShape(34.dp),
-    extraLarge = RoundedCornerShape(44.dp),
-)
+// ───────── 主题：可切换明暗 / 动态取色 / 自定义主题色 / 圆角倍率 ─────────
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
-fun GrapherTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+fun GrapherTheme(st: AppSettings, content: @Composable () -> Unit) {
+    val dark = when (st.themeMode) {
+        1 -> false
+        2 -> true
+        else -> isSystemInDarkTheme()
     }
-    MaterialTheme(colorScheme = scheme, shapes = BigShapes, content = content)
+    val ctx = LocalContext.current
+    val scheme = if (st.dynamicColor && Build.VERSION.SDK_INT >= 31) {
+        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    } else {
+        seedScheme(SeedColors[st.seed.coerceIn(0, SeedColors.lastIndex)], dark)
+    }
+    val k = st.corner
+    val shapes = Shapes(
+        extraSmall = RoundedCornerShape((12 * k).dp),
+        small = RoundedCornerShape((18 * k).dp),
+        medium = RoundedCornerShape((26 * k).dp),
+        large = RoundedCornerShape((34 * k).dp),
+        extraLarge = RoundedCornerShape((44 * k).dp),
+    )
+    val view = LocalView.current
+    SideEffect {
+        val w = view.context.findActivity()?.window
+        if (w != null) {
+            val ic = WindowCompat.getInsetsController(w, view)
+            ic.isAppearanceLightStatusBars = !dark
+            ic.isAppearanceLightNavigationBars = !dark
+        }
+    }
+    MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
 }
 
 // ───────── 状态 ─────────
@@ -89,10 +109,75 @@ private val Palette = listOf(
     Color(0xFFEC407A), Color(0xFF5C6BC0),
 )
 
+private val FN_ALT = FUN_NAMES.joinToString("|")
+private val FN_TAIL = Regex("(?:" + FN_ALT + ")\\($")
+private val FN_AFTER = Regex("^(?:" + FN_ALT + ")\\(")
+private val EMPTY_REST = Regex("^,*\\)")
+
 class FnState(init: String, val color: Color) {
-    var field by mutableStateOf(TextFieldValue(init, TextRange(init.length)))
+    var text by mutableStateOf(init)
+    var cursor by mutableIntStateOf(init.length)
     var visible by mutableStateOf(true)
-    val parsed by derivedStateOf { parseExpr(field.text) }
+    val parsed by derivedStateOf { parseExpr(text) }
+
+    private fun pos(): Int = cursor.coerceIn(0, text.length)
+
+    fun insert(s: String, back: Int = 0) {
+        val c = pos()
+        text = text.substring(0, c) + s + text.substring(c)
+        cursor = c + s.length - back
+    }
+
+    fun clear() {
+        text = ""
+        cursor = 0
+    }
+
+    fun typeOpen() = insert("()", 1)
+
+    /** 在已自动补全的 ) 前输入 )，只移动光标 */
+    fun typeClose() {
+        val c = pos()
+        var depth = 0
+        for (i in 0 until c) {
+            if (text[i] == '(') depth++ else if (text[i] == ')' && depth > 0) depth--
+        }
+        if (c < text.length && text[c] == ')' && depth > 0) cursor = c + 1 else insert(")")
+    }
+
+    fun backspace() {
+        val c = pos()
+        if (c == 0) return
+        val before = text.substring(0, c)
+        val m = FN_TAIL.find(before)
+        val rest = EMPTY_REST.find(text.substring(c))
+        if (m != null && rest != null) {
+            text = text.removeRange(c - m.value.length, c + rest.value.length)
+            cursor = c - m.value.length
+        } else if (before.last() == '(' && rest != null) {
+            text = text.removeRange(c - 1, c + rest.value.length)
+            cursor = c - 1
+        } else if (m != null) {
+            text = text.removeRange(c - m.value.length, c)
+            cursor = c - m.value.length
+        } else {
+            text = text.removeRange(c - 1, c)
+            cursor = c - 1
+        }
+    }
+
+    fun move(dir: Int) {
+        val c = pos()
+        if (dir < 0) {
+            if (c == 0) return
+            val m = FN_TAIL.find(text.substring(0, c))
+            cursor = if (m != null) c - m.value.length else c - 1
+        } else {
+            if (c >= text.length) return
+            val m = FN_AFTER.find(text.substring(c))
+            cursor = if (m != null) c + m.value.length else c + 1
+        }
+    }
 }
 
 class ViewState {
@@ -102,41 +187,15 @@ class ViewState {
     fun reset() { cx = 0.0; cy = 0.0; scale = 48f }
 }
 
-class AppSettings {
-    var lineWidth by mutableFloatStateOf(3f)
-    var showGrid by mutableStateOf(true)
-    var showAxesLabels by mutableStateOf(true)
-    var forceDark by mutableStateOf(false)
-    var forceLight by mutableStateOf(false)
-    var cursorBlink by mutableStateOf(true)
-    var fontScale by mutableFloatStateOf(1f)
-}
-
-private fun TextFieldValue.insert(s: String): TextFieldValue {
-    val a = selection.min; val b = selection.max
-    return TextFieldValue(text.replaceRange(a, b, s), TextRange(a + s.length))
-}
-private val FN_TAIL = Regex("[a-z]+\\($")
-private fun TextFieldValue.backspace(): TextFieldValue {
-    if (!selection.collapsed) return insert("")
-    val a = selection.start
-    if (a == 0) return this
-    val n = FN_TAIL.find(text.substring(0, a))?.value?.length ?: 1
-    return TextFieldValue(text.removeRange(a - n, a), TextRange(a - n))
-}
-private fun TextFieldValue.move(d: Int) =
-    TextFieldValue(text, TextRange((selection.start + d).coerceIn(0, text.length)))
-
 // ───────── 主界面 ─────────
 @Composable
-fun GrapherApp() {
+fun GrapherApp(st: AppSettings) {
     val cs = MaterialTheme.colorScheme
-    val settings = remember { AppSettings() }
     val fns = remember {
         mutableStateListOf(
             FnState("sin(x)", Palette[0]),
             FnState("x^2/4-2", Palette[1]),
-            FnState("if(x>0,x,-x)", Palette[2])
+            FnState("if(x>0,x,-x)", Palette[2]),
         )
     }
     var sel by remember { mutableIntStateOf(0) }
@@ -146,200 +205,177 @@ fun GrapherApp() {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    val cur = fns.getOrNull(sel.coerceIn(0, fns.lastIndex)) ?: return
+    val curIndex = sel.coerceIn(0, fns.lastIndex)
+    val cur = fns[curIndex]
     val plots = fns.mapNotNull { f -> f.parsed.node?.takeIf { f.visible }?.let { it to f.color } }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.width(300.dp),
-                drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-            ) {
-                FunctionSidebar(
-                    fns = fns,
-                    selected = sel,
-                    onSelect = { sel = it; scope.launch { drawerState.close() } },
-                    onAdd = {
-                        if (fns.size < Palette.size) {
-                            val used = fns.map { it.color }
-                            fns.add(FnState("", Palette.firstOrNull { it !in used } ?: Palette[0]))
-                            sel = fns.lastIndex
-                        }
-                    },
-                    onDelete = { i ->
-                        if (fns.size > 1) {
-                            fns.removeAt(i)
-                            sel = sel.coerceIn(0, fns.lastIndex)
-                        }
-                    },
-                    onToggleVisible = { i -> fns[i].visible = !fns[i].visible }
-                )
-            }
-        }
-    ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("函数绘图器", fontWeight = FontWeight.SemiBold) },
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Rounded.Menu, contentDescription = "函数列表")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = cs.surface,
-                        titleContentColor = cs.onSurface
-                    )
-                )
-            },
-            containerColor = cs.surface
-        ) { padding ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            ) {
-                Surface(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = cs.surfaceContainerLowest,
-                ) {
-                    Box {
-                        GraphView(
-                            plots = plots,
-                            view = view,
-                            settings = settings,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        SmallFloatingActionButton(
-                            onClick = { view.reset() },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(14.dp),
-                            shape = RoundedCornerShape(20.dp),
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "重置视图")
-                        }
-                    }
-                }
-
-                Surface(
-                    Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
-                    color = cs.surfaceContainer,
-                ) {
-                    Column(
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ExpressionBar(
-                            cur = cur,
-                            page = page,
-                            sel = sel,
-                            settings = settings,
-                            onToggle = { page = 1 - page }
-                        )
-                        Keyboard(page = page, cur = cur)
-                    }
-                }
-            }
-        }
-    }
+    BackHandler(enabled = showSettings) { showSettings = false }
 
     if (showSettings) {
-        SettingsDialog(
-            settings = settings,
-            onDismiss = { showSettings = false }
-        )
+        SettingsScreen(st) { showSettings = false }
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = drawerState.isOpen,
+            drawerContent = {
+                ModalDrawerSheet(
+                    modifier = Modifier.width(320.dp),
+                    drawerShape = RoundedCornerShape(topEnd = st.r(36f), bottomEnd = st.r(36f)),
+                ) {
+                    FunctionSidebar(
+                        fns = fns,
+                        selected = curIndex,
+                        st = st,
+                        onSelect = { sel = it; scope.launch { drawerState.close() } },
+                        onAdd = {
+                            if (fns.size < Palette.size) {
+                                val used = fns.map { it.color }
+                                fns.add(FnState("", Palette.firstOrNull { it !in used } ?: Palette[0]))
+                                sel = fns.lastIndex
+                                scope.launch { drawerState.close() }
+                            }
+                        },
+                        onDelete = { i ->
+                            if (fns.size > 1) {
+                                fns.removeAt(i)
+                                if (i < sel) sel -= 1
+                                sel = sel.coerceIn(0, fns.lastIndex)
+                            }
+                        },
+                        onToggleVisible = { i -> fns[i].visible = !fns[i].visible },
+                    )
+                }
+            },
+        ) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text("函数绘图器", fontWeight = FontWeight.SemiBold) },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Rounded.Menu, contentDescription = "函数列表")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { showSettings = true }) {
+                                Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = cs.surface,
+                            titleContentColor = cs.onSurface,
+                        ),
+                    )
+                },
+                containerColor = cs.surface,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            ) { padding ->
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                ) {
+                    Surface(
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(st.r(44f)),
+                        color = cs.surfaceContainerLowest,
+                    ) {
+                        Box {
+                            GraphView(plots, view, st, Modifier.fillMaxSize())
+                            SmallFloatingActionButton(
+                                onClick = { view.reset() },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                                shape = RoundedCornerShape(st.r(20f)),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "重置视图")
+                            }
+                        }
+                    }
+
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(topStart = st.r(40f), topEnd = st.r(40f)),
+                        color = cs.surfaceContainer,
+                    ) {
+                        Column(
+                            Modifier.navigationBarsPadding().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ExpressionBar(cur, curIndex, st)
+                            PageTabs(page, st) { page = it }
+                            Keyboard(page, cur, st)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
+// ───────── 侧边栏：函数列表 ─────────
 @Composable
 fun FunctionSidebar(
     fns: List<FnState>,
     selected: Int,
+    st: AppSettings,
     onSelect: (Int) -> Unit,
     onAdd: () -> Unit,
     onDelete: (Int) -> Unit,
     onToggleVisible: (Int) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val still = remember { mutableStateOf(1f) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text(
             "函数列表",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 12.dp)
+            modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
         )
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
         ) {
             itemsIndexed(fns) { i, f ->
-                val selectedBg = if (i == selected) cs.primaryContainer else cs.surfaceContainerHigh
-                val selectedFg = if (i == selected) cs.onPrimaryContainer else cs.onSurface
+                val bg = if (i == selected) cs.primaryContainer else cs.surfaceContainerHigh
+                val fg = if (i == selected) cs.onPrimaryContainer else cs.onSurface
+                val root = remember(f.text) { parseDisplay(f.text) }
                 Surface(
                     onClick = { onSelect(i) },
-                    shape = RoundedCornerShape(18.dp),
-                    color = selectedBg,
-                    contentColor = selectedFg,
+                    shape = RoundedCornerShape(st.r(22f)),
+                    color = bg,
+                    contentColor = fg,
                 ) {
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        Modifier.fillMaxWidth().padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
-                            Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable { onToggleVisible(i) },
-                            contentAlignment = Alignment.Center
+                            Modifier.size(36.dp).clip(CircleShape).clickable { onToggleVisible(i) },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Box(
-                                Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .then(
-                                        if (f.visible) Modifier.background(f.color)
-                                        else Modifier.border(2.dp, f.color, CircleShape)
-                                    )
+                                Modifier.size(18.dp).clip(CircleShape).then(
+                                    if (f.visible) Modifier.background(f.color)
+                                    else Modifier.border(2.dp, f.color, CircleShape)
+                                )
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("f${i + 1}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text(
-                                f.field.text.ifEmpty { "空" },
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = selectedFg.copy(alpha = 0.7f)
-                            )
+                            Text("f${i + 1}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = f.color)
+                            Box(Modifier.horizontalScroll(rememberScrollState())) {
+                                if (f.text.isEmpty()) {
+                                    Text("（空）", fontSize = 13.sp, color = fg.copy(alpha = 0.6f))
+                                } else {
+                                    FormulaView(root, null, 18f, fg, cs.primary, false, still) {}
+                                }
+                            }
                         }
                         if (fns.size > 1) {
-                            IconButton(
-                                onClick = { onDelete(i) },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "删除",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            IconButton(onClick = { onDelete(i) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "删除", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -350,112 +386,106 @@ fun FunctionSidebar(
         FilledTonalButton(
             onClick = onAdd,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            enabled = fns.size < Palette.size
+            shape = RoundedCornerShape(st.r(20f)),
+            enabled = fns.size < Palette.size,
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("添加函数")
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "支持 if / piecewise 分段函数",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+    }
+}
+
+// ───────── 公式输入栏（带光标的公式编辑器式显示）─────────
+@Composable
+fun ExpressionBar(cur: FnState, index: Int, st: AppSettings) {
+    val cs = MaterialTheme.colorScheme
+    val root = remember(cur.text) { parseDisplay(cur.text) }
+    val pos = cur.cursor.coerceIn(0, cur.text.length)
+    val slot = remember(root, pos) { findSlot(root, pos) }
+
+    val anim = rememberInfiniteTransition(label = "blink").animateFloat(
+        1f, 0.05f, infiniteRepeatable(tween(550), RepeatMode.Reverse), label = "alpha"
+    )
+    val still = remember { mutableStateOf(1f) }
+    val blink: State<Float> = if (st.cursorBlink) anim else still
+
+    val hs = rememberScrollState()
+    val vs = rememberScrollState()
+    LaunchedEffect(cur, cur.text, cur.cursor) {
+        withFrameNanos { }
+        if (cur.cursor >= cur.text.length) hs.scrollTo(hs.maxValue)
+    }
+
+    Surface(shape = RoundedCornerShape(st.r(30f)), color = cs.surfaceContainerHighest) {
+        Column {
+            Row(
+                Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "f${index + 1}(x) =",
+                    color = cur.color,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                )
+                Box(
+                    Modifier.weight(1f).heightIn(min = 64.dp, max = 190.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(
+                        Modifier
+                            .verticalScroll(vs)
+                            .horizontalScroll(hs)
+                            .padding(horizontal = 10.dp)
+                            .pointerInput(cur) {
+                                detectTapGestures { cur.cursor = cur.text.length }
+                            }
+                    ) {
+                        if (cur.text.isEmpty()) {
+                            Text(
+                                "输入函数…",
+                                color = cs.onSurfaceVariant.copy(alpha = 0.5f),
+                                fontSize = st.formulaSize.sp,
+                            )
+                        }
+                        FormulaView(
+                            root, slot, st.formulaSize, cs.onSurface, cs.primary, true, blink,
+                        ) { cur.cursor = it }
+                    }
+                }
+                KeyButton("◀", Modifier.size(44.dp), cs.surfaceContainerHigh, cs.onSurface) { cur.move(-1) }
+                Spacer(Modifier.width(4.dp))
+                KeyButton("▶", Modifier.size(44.dp), cs.surfaceContainerHigh, cs.onSurface) { cur.move(1) }
+            }
+            val err = cur.parsed.error
+            Text(
+                err ?: " ",
+                color = if (err != null) cs.error else Color.Transparent,
+                fontSize = 12.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+        }
     }
 }
 
 @Composable
-fun ExpressionBar(
-    cur: FnState,
-    page: Int,
-    sel: Int,
-    settings: AppSettings,
-    onToggle: () -> Unit,
-) {
+fun PageTabs(page: Int, st: AppSettings, onPage: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val fr = remember { FocusRequester() }
-    LaunchedEffect(sel) { runCatching { fr.requestFocus() } }
-
-    var cursorVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(settings.cursorBlink, cur.field.selection) {
-        if (!settings.cursorBlink) {
-            cursorVisible = true
-            return@LaunchedEffect
-        }
-        while (true) {
-            cursorVisible = true
-            delay(530)
-            cursorVisible = false
-            delay(470)
-        }
-    }
-
-    Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHighest) {
-        Row(
-            Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            KeyButton(
-                if (page == 0) "fx" else "123",
-                Modifier.width(56.dp).height(48.dp),
-                cs.primary,
-                cs.onPrimary,
-                onClick = onToggle
-            )
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "y =",
-                        color = cur.color,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (20 * settings.fontScale).sp
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.weight(1f)) {
-                        BasicTextField(
-                            value = cur.field,
-                            onValueChange = { cur.field = it },
-                            readOnly = true,
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = cs.onSurface,
-                                fontSize = (21 * settings.fontScale).sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            cursorBrush = SolidColor(
-                                if (cursorVisible) cs.primary else Color.Transparent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(fr),
-                        )
-                    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("123", "f(x)", "分段").forEachIndexed { i, t ->
+            Surface(
+                onClick = { onPage(i) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(st.r(20f)),
+                color = if (page == i) cs.primary else cs.surfaceContainerHigh,
+                contentColor = if (page == i) cs.onPrimary else cs.onSurfaceVariant,
+            ) {
+                Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(t, fontWeight = FontWeight.Medium)
                 }
-                val err = cur.parsed.error
-                Text(
-                    err ?: " ",
-                    color = if (err != null) cs.error else Color.Transparent,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
             }
-            KeyButton(
-                "◀",
-                Modifier.size(46.dp),
-                cs.surfaceContainerHigh,
-                cs.onSurface
-            ) { cur.field = cur.field.move(-1) }
-            Spacer(Modifier.width(4.dp))
-            KeyButton(
-                "▶",
-                Modifier.size(46.dp),
-                cs.surfaceContainerHigh,
-                cs.onSurface
-            ) { cur.field = cur.field.move(1) }
         }
     }
 }
@@ -464,29 +494,40 @@ fun ExpressionBar(
 private class K(val label: String, val kind: Int, val long: (() -> Unit)? = null, val action: () -> Unit)
 
 @Composable
-fun Keyboard(page: Int, cur: FnState) {
+fun Keyboard(page: Int, cur: FnState, st: AppSettings) {
     val cs = MaterialTheme.colorScheme
-    fun ins(s: String) { cur.field = cur.field.insert(s) }
-    val d = { s: String -> K(s, 0) { ins(s) } }
-    val o = { label: String, s: String -> K(label, 1) { ins(s) } }
-    val f = { s: String -> K(s, 2) { ins("$s(") } }
-    val c = { label: String, s: String -> K(label, 3) { ins(s) } }
-    val del = K("⌫", 4, { cur.field = TextFieldValue("", TextRange(0)) }) {
-        cur.field = cur.field.backspace()
-    }
+    val d = { s: String -> K(s, 0, null) { cur.insert(s) } }
+    val o = { label: String, s: String -> K(label, 1, null) { cur.insert(s) } }
+    val f = { s: String -> K(s, 2, null) { cur.insert("$s()", 1) } }
+    val c = { label: String, s: String -> K(label, 3, null) { cur.insert(s) } }
+    val del = K("⌫", 4, { cur.clear() }) { cur.backspace() }
+    val open = K("(", 1, null) { cur.typeOpen() }
+    val close = K(")", 1, null) { cur.typeClose() }
 
-    val rows = if (page == 0) listOf(
-        listOf(d("7"), d("8"), d("9"), o("÷", "/"), del),
-        listOf(d("4"), d("5"), d("6"), o("×", "*"), o("(", "(")),
-        listOf(d("1"), d("2"), d("3"), o("−", "-"), o(")", ")")),
-        listOf(d("0"), d("."), c("x", "x"), o("+", "+"), o("^", "^")),
-    ) else listOf(
-        listOf(f("sin"), f("cos"), f("tan"), f("asin"), f("acos")),
-        listOf(f("atan"), f("sinh"), f("cosh"), f("tanh"), f("ln")),
-        listOf(f("log"), f("sqrt"), f("abs"), f("exp"), f("floor")),
-        listOf(f("ceil"), f("if"), f("piecewise"), c("π", "π"), del),
-        listOf(o(">", ">"), o("<", "<"), o("≥", ">="), o("≤", "<="), o("≠", "!=")),
-    )
+    val rows: List<List<K>> = when (page) {
+        0 -> listOf(
+            listOf(d("7"), d("8"), d("9"), o("÷", "/"), del),
+            listOf(d("4"), d("5"), d("6"), o("×", "*"), open),
+            listOf(d("1"), d("2"), d("3"), o("−", "-"), close),
+            listOf(d("0"), d("."), c("x", "x"), o("+", "+"), o("^", "^")),
+        )
+        1 -> listOf(
+            listOf(f("sin"), f("cos"), f("tan"), f("asin"), f("acos")),
+            listOf(f("atan"), f("sinh"), f("cosh"), f("tanh"), f("ln")),
+            listOf(f("log"), f("sqrt"), f("abs"), f("exp"), f("floor")),
+            listOf(f("ceil"), c("π", "π"), c("e", "e"), o("x²", "^2"), del),
+        )
+        else -> listOf(
+            listOf(
+                K("if", 2, null) { cur.insert("if(,,)", 3) },
+                K("分段", 2, null) { cur.insert("piecewise(,,)", 3) },
+                o(",", ","), open, close,
+            ),
+            listOf(o(">", ">"), o("<", "<"), o("≥", ">="), o("≤", "<="), o("≠", "!=")),
+            listOf(o("且", "&&"), o("或", "||"), o("＝", "=="), o("a/b", "/"), o("^", "^")),
+            listOf(c("x", "x"), c("π", "π"), f("abs"), f("sqrt"), del),
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         rows.forEach { r ->
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -500,8 +541,8 @@ fun Keyboard(page: Int, cur: FnState) {
                     }
                     KeyButton(
                         k.label,
-                        Modifier.weight(1f).height(if (page == 1 && rows.size > 4) 48.dp else 52.dp),
-                        bg, fg, k.long, k.action
+                        Modifier.weight(1f).height(st.keyHeight.dp),
+                        bg, fg, k.long, k.action,
                     )
                 }
             }
@@ -509,15 +550,19 @@ fun Keyboard(page: Int, cur: FnState) {
     }
 }
 
+/** 按下时圆角收缩的弹性按键 */
 @Composable
 fun KeyButton(
     label: String, modifier: Modifier, container: Color, content: Color,
     onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
+    val st = LocalAppSettings.current
+    val hf = LocalHapticFeedback.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
+    val k = st.corner
     val r by animateDpAsState(
-        if (pressed) 10.dp else 24.dp,
+        if (pressed) (10 * k).dp else (27 * k).dp,
         spring(dampingRatio = 0.45f, stiffness = 500f), label = "corner",
     )
     Box(
@@ -527,8 +572,16 @@ fun KeyButton(
             .combinedClickable(
                 interactionSource = src,
                 indication = ripple(),
-                onLongClick = onLongClick,
-                onClick = onClick
+                onLongClick = if (onLongClick == null) null else {
+                    {
+                        if (st.haptics) hf.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                },
+                onClick = {
+                    if (st.haptics) hf.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -536,64 +589,9 @@ fun KeyButton(
             label,
             color = content,
             fontWeight = FontWeight.Medium,
-            fontSize = if (label.length > 3) 13.sp else if (label.length > 2) 15.sp else 20.sp
+            fontSize = if (label.length > 3) 13.sp else if (label.length > 2) 15.sp else 20.sp,
         )
     }
-}
-
-// ───────── 设置页面 ─────────
-@Composable
-fun SettingsDialog(settings: AppSettings, onDismiss: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("个性化设置", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("曲线粗细: ${settings.lineWidth.toInt()} dp", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = settings.lineWidth,
-                    onValueChange = { settings.lineWidth = it },
-                    valueRange = 1.5f..8f,
-                    steps = 12
-                )
-
-                Text("表达式字体: ${(settings.fontScale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = settings.fontScale,
-                    onValueChange = { settings.fontScale = it },
-                    valueRange = 0.8f..1.4f,
-                    steps = 5
-                )
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("显示网格")
-                    Switch(checked = settings.showGrid, onCheckedChange = { settings.showGrid = it })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("显示坐标标签")
-                    Switch(checked = settings.showAxesLabels, onCheckedChange = { settings.showAxesLabels = it })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("光标闪烁")
-                    Switch(checked = settings.cursorBlink, onCheckedChange = { settings.cursorBlink = it })
-                }
-
-                HorizontalDivider()
-                Text("分段函数示例", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "if(x>0, x, -x)\n" +
-                    "piecewise(x>1, 2, x>-1, x, -2)\n" +
-                    "支持 > < ≥ ≤ == != 以及 and / or",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成") }
-        }
-    )
 }
 
 // ───────── 绘图 ─────────
@@ -608,8 +606,8 @@ private fun fmt(v: Double): String {
 fun GraphView(
     plots: List<Pair<Node, Color>>,
     view: ViewState,
-    settings: AppSettings,
-    modifier: Modifier
+    st: AppSettings,
+    modifier: Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
@@ -651,34 +649,32 @@ fun GraphView(
         val axisX = sy(0.0).coerceIn(0f, h)
         val axisY = sx(0.0).coerceIn(0f, w)
 
-        if (settings.showGrid) {
-            for (k in ceil(x0 / step).toLong()..floor(x1 / step).toLong()) {
-                val px = sx(k * step)
-                drawLine(grid, Offset(px, 0f), Offset(px, h), 1f)
-                if (settings.showAxesLabels && k != 0L) {
-                    val t = tm.measure(fmt(k * step), labelStyle)
-                    drawText(
-                        t,
-                        topLeft = Offset(
-                            (px - t.size.width / 2f).coerceIn(2f, w - t.size.width - 2f),
-                            (axisX + 4f).coerceIn(2f, h - t.size.height - 2f)
-                        )
-                    )
-                }
+        for (k in ceil(x0 / step).toLong()..floor(x1 / step).toLong()) {
+            val px = sx(k * step)
+            if (st.showGrid) drawLine(grid, Offset(px, 0f), Offset(px, h), 1f)
+            if (st.showLabels && k != 0L) {
+                val t = tm.measure(fmt(k * step), labelStyle)
+                drawText(
+                    t,
+                    topLeft = Offset(
+                        (px - t.size.width / 2f).coerceIn(2f, w - t.size.width - 2f),
+                        (axisX + 4f).coerceIn(2f, h - t.size.height - 2f),
+                    ),
+                )
             }
-            for (k in ceil(y0 / step).toLong()..floor(y1 / step).toLong()) {
-                val py = sy(k * step)
-                drawLine(grid, Offset(0f, py), Offset(w, py), 1f)
-                if (settings.showAxesLabels && k != 0L) {
-                    val t = tm.measure(fmt(k * step), labelStyle)
-                    drawText(
-                        t,
-                        topLeft = Offset(
-                            (axisY + 6f).coerceIn(2f, w - t.size.width - 2f),
-                            (py - t.size.height / 2f).coerceIn(2f, h - t.size.height - 2f)
-                        )
-                    )
-                }
+        }
+        for (k in ceil(y0 / step).toLong()..floor(y1 / step).toLong()) {
+            val py = sy(k * step)
+            if (st.showGrid) drawLine(grid, Offset(0f, py), Offset(w, py), 1f)
+            if (st.showLabels && k != 0L) {
+                val t = tm.measure(fmt(k * step), labelStyle)
+                drawText(
+                    t,
+                    topLeft = Offset(
+                        (axisY + 6f).coerceIn(2f, w - t.size.width - 2f),
+                        (py - t.size.height / 2f).coerceIn(2f, h - t.size.height - 2f),
+                    ),
+                )
             }
         }
 
@@ -686,31 +682,40 @@ fun GraphView(
         drawLine(axis, Offset(axisY, 0f), Offset(axisY, h), 2.dp.toPx())
 
         val stroke = Stroke(
-            width = settings.lineWidth.dp.toPx(),
+            width = st.lineWidth.dp.toPx(),
             cap = StrokeCap.Round,
-            join = StrokeJoin.Round
+            join = StrokeJoin.Round,
         )
+        val stepPx = when (st.quality) {
+            0 -> 1f
+            2 -> 3f
+            else -> 1.5f
+        }
         plots.forEach { (node, color) ->
             val path = Path()
             var pen = false
             var prev = 0f
+            var pid = 0
             var px = 0f
-            while (px <= w + 1.5f) {
+            while (px <= w + stepPx) {
+                val x = cx + (px - w / 2) / s
                 val y = try {
-                    node.eval(cx + (px - w / 2) / s)
+                    node.eval(x)
                 } catch (_: Exception) {
                     Double.NaN
                 }
                 if (y.isNaN() || y.isInfinite()) {
                     pen = false
                 } else {
+                    val id = try { node.pieceId(x) } catch (_: Exception) { 0 }
                     val py = sy(y).coerceIn(-50000f, 50000f)
-                    if (pen && abs(py - prev) <= h * 1.5f) path.lineTo(px, py)
+                    if (pen && id == pid && abs(py - prev) <= h * 1.5f) path.lineTo(px, py)
                     else path.moveTo(px, py)
                     pen = true
                     prev = py
+                    pid = id
                 }
-                px += 1.5f
+                px += stepPx
             }
             drawPath(path, color, style = stroke)
         }
