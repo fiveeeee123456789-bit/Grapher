@@ -8,42 +8,50 @@ object Var : Node
 class Neg(val a: Node) : Node
 class Bin(val op: Char, val a: Node, val b: Node) : Node
 class Call(val f: (Double) -> Double, val a: Node) : Node
-class Cmp(val op: String, val a: Node, val b: Node) : Node   // returns 1.0 / 0.0
+class Cmp(val op: String, val a: Node, val b: Node) : Node
 class IfNode(val cond: Node, val thenN: Node, val elseN: Node) : Node
 class Piecewise(val cases: List<Pair<Node, Node>>, val default: Node?) : Node
 
-fun Node.eval(x: Double): Double = when (this) {
-    is Num -> v
-    Var -> x
-    is Neg -> -a.eval(x)
-    is Bin -> {
-        val l = a.eval(x); val r = b.eval(x)
-        when (op) {
-            '+' -> l + r
-            '-' -> l - r
-            '*' -> l * r
-            '/' -> l / r
-            '|' -> if (l != 0.0 || r != 0.0) 1.0 else 0.0   // logical or
-            '&' -> if (l != 0.0 && r != 0.0) 1.0 else 0.0   // logical and
-            else -> l.pow(r)
+fun Node.eval(x: Double): Double {
+    return when (this) {
+        is Num -> v
+        Var -> x
+        is Neg -> -a.eval(x)
+        is Bin -> {
+            val l = a.eval(x)
+            val r = b.eval(x)
+            when (op) {
+                '+' -> l + r
+                '-' -> l - r
+                '*' -> l * r
+                '/' -> l / r
+                '|' -> if (l != 0.0 || r != 0.0) 1.0 else 0.0
+                '&' -> if (l != 0.0 && r != 0.0) 1.0 else 0.0
+                else -> l.pow(r)
+            }
         }
-    }
-    is Call -> f(a.eval(x))
-    is Cmp -> {
-        val l = a.eval(x); val r = b.eval(x)
-        val ok = when (op) {
-            ">" -> l > r; "<" -> l < r; ">=" -> l >= r; "<=" -> l <= r
-            "==" -> l == r; "!=" -> l != r
-            else -> false
+        is Call -> f(a.eval(x))
+        is Cmp -> {
+            val l = a.eval(x)
+            val r = b.eval(x)
+            val ok = when (op) {
+                ">" -> l > r
+                "<" -> l < r
+                ">=" -> l >= r
+                "<=" -> l <= r
+                "==" -> l == r
+                "!=" -> l != r
+                else -> false
+            }
+            if (ok) 1.0 else 0.0
         }
-        if (ok) 1.0 else 0.0
-    }
-    is IfNode -> if (cond.eval(x) != 0.0) thenN.eval(x) else elseN.eval(x)
-    is Piecewise -> {
-        for ((c, e) in cases) {
-            if (c.eval(x) != 0.0) return e.eval(x)
+        is IfNode -> if (cond.eval(x) != 0.0) thenN.eval(x) else elseN.eval(x)
+        is Piecewise -> {
+            for ((c, e) in cases) {
+                if (c.eval(x) != 0.0) return e.eval(x)
+            }
+            default?.eval(x) ?: Double.NaN
         }
-        default?.eval(x) ?: Double.NaN
     }
 }
 
@@ -79,7 +87,6 @@ private class P(val s: String) {
         return l
     }
 
-    // Simplified: support comparisons at term level for now, full boolean later if needed
     fun andExpr(): Node {
         var l = cmpExpr()
         while (true) {
@@ -133,7 +140,8 @@ private class P(val s: String) {
     fun unary(): Node = when (peek()) {
         '-' -> { take(); Neg(unary()) }
         '+' -> { take(); unary() }
-        '!' -> { take(); // not: 1 - abs(sign)
+        '!' -> {
+            take()
             val a = unary()
             Bin('-', Num(1.0), Call({ abs(sign(it)) }, a))
         }
@@ -214,13 +222,11 @@ private class P(val s: String) {
                         take()
                         val cases = mutableListOf<Pair<Node, Node>>()
                         var default: Node? = null
-                        // parse pairs: cond, expr, cond, expr, ... [default]
                         while (true) {
                             val n = expr()
                             if (peek() == ',') {
                                 take()
                                 if (peek() == ')') {
-                                    // last is default
                                     default = n
                                     break
                                 }
